@@ -136,5 +136,50 @@ available (non-NS build), falls back to `osascript-async'."
          (claude-notify--send-ns-applescript title subtitle body)
        (claude-notify--send-osascript-async title subtitle body)))))
 
+;;;; Hook Handler
+
+(defun claude-notify--handle-hook (json-string)
+  "Handle a Claude Code CLI hook event.
+JSON-STRING is the raw JSON payload from the hook's stdin,
+passed via `server-eval-args-left' by the hook shell script.
+
+This function is the emacsclient entry point.  It guards on
+`claude-notify-mode' and wraps all processing in `condition-case'
+to ensure errors never propagate back to the hook script."
+  (when (and claude-notify-mode
+             json-string
+             (not (string-empty-p json-string)))
+    (condition-case err
+        (let* ((data (json-parse-string json-string :object-type 'alist))
+               (notification-type (alist-get 'notification_type data))
+               (cwd (alist-get 'cwd data))
+               (session-id (alist-get 'session_id data))
+               (message (alist-get 'message data))
+               (title (alist-get 'title data))
+               (project-name (when cwd
+                               (file-name-nondirectory
+                                (directory-file-name cwd)))))
+          (claude-notify--dispatch notification-type project-name
+                                    session-id message title))
+      (error
+       (message "claude-notify: error handling hook: %S" err)))))
+
+(defun claude-notify--dispatch (notification-type project-name _session-id message title)
+  "Route a Claude Code hook event by NOTIFICATION-TYPE.
+PROJECT-NAME is derived from the cwd field.
+_SESSION-ID identifies the Claude Code session (reserved for Phase 3).
+MESSAGE is the notification message text.
+TITLE is the notification title from the JSON payload.
+
+In Phase 1, only `permission_prompt' events produce a notification.
+Other notification types are silently ignored (Phase 3 will add more)."
+  (pcase notification-type
+    ("permission_prompt"
+     (claude-notify--send
+      (or title "Claude Code")
+      (or project-name "Unknown project")
+      (or message "Permission needed")))
+    (_ nil)))
+
 (provide 'claude-notify)
 ;;; claude-notify.el ends here
